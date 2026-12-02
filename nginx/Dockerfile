@@ -11,6 +11,7 @@ RUN npm run build
 FROM nginx/nginx-unprivileged:1.30.7-alpine3.24
 
 USER root
+# hadolint ignore=DL3018
 RUN apk add --no-cache \
       gettext \
       brotli-libs \
