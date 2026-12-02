@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: taskapp-frontend-config
+  labels:
+    app.kubernetes.io/name: taskapp-frontend
+data:
+  API_BASE_URL: "https://example.com"
+  ENVIRONMENT: "dev"

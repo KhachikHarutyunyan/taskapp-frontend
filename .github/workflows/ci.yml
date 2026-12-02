@@ -1,276 +1,191 @@
-name: CI - Build, Test & Security Scan Frontend
+name: CI - Build, Test, Scan & Deploy Frontend
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main]
+    paths-ignore:
+      - 'deploy/**' 
   pull_request:
-    branches: [ main ]
-
+    branches: [main]
   workflow_dispatch:
     inputs:
-      environment:
-        description: "Target environment (stage or prod)"
-        required: true
-        default: "stage"
-        type: environment
       image_tag:
-        description: "Docker image tag (SHA) to deploy"
+        description: "Image tag (SHA) to deploy"
         required: true
+        type: string
 
 env:
   REGISTRY: ghcr.io
-  GITOPS_REPO: KhachikHarutyunyan/taskapp
+  IMAGE_NAME: khachikharutyunyan/taskapp-frontend
+  DEPLOY_PATH: deploy
 
 permissions:
   contents: read
   security-events: write
+  packages: write
 
 jobs:
-  # ==========================================
-  # Testing
-  # ==========================================
   test:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run lint
+        working-directory: frontend
+      - run: npm run typecheck
+        working-directory: frontend
+      - run: npm run build
         working-directory: frontend
 
-      - name: Run Linter
-        run: npm run lint
-        working-directory: frontend
-
-      - name: Typecheck
-        run: npm run typecheck
-        working-directory: frontend
-
-      - name: Build
-        run: npm run build
-        working-directory: frontend
-
-  # ==========================================
-  # Security (SAST, SCA, Secrets, Dockerfile)
-  # ==========================================
   security:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Run Gitleaks
+      - name: Gitleaks
         run: |
           curl -sSL -o /tmp/gitleaks.tar.gz \
             https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           /tmp/gitleaks detect --source . --redact --verbose
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
+      - run: npm ci
         working-directory: frontend
-
-      - name: Run ESLint Security Report
-        run: npx eslint --format json --output-file eslint-security.json .
+      - run: npm audit --omit=dev --audit-level=high
         working-directory: frontend
-        continue-on-error: true
-
-      - name: Run npm audit (SCA)
-        run: npm audit --omit=dev --audit-level=high
-        working-directory: frontend
-
-      - name: Lint Dockerfile
-        uses: hadolint/hadolint-action@v3.5.0
+      - uses: hadolint/hadolint-action@v3.1.0
         with:
           dockerfile: nginx/Dockerfile
           failure-threshold: warning
 
-  # ==========================================
-  # Build, Scan Image, Push and DAST
-  # ==========================================
+
   build-scan-push:
     needs: [test, security]
-    if: always() && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.security.result == 'success' || needs.security.result == 'skipped')
+    if: |
+      always() &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped') &&
+      (needs.security.result == 'success' || needs.security.result == 'skipped')
     runs-on: ubuntu-latest
-    environment: ${{ github.event.inputs.environment || 'dev' }}
     permissions:
-      contents: read
+      contents: write
       packages: write
       security-events: write
-      actions: write
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set lowercase image name
-        run: |
-          echo "IMAGE_NAME=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/task-frontend" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
 
       - name: Set deployment variables
         env:
           EVENT_NAME: ${{ github.event_name }}
-          INPUT_ENV: ${{ github.event.inputs.environment }}
           INPUT_TAG: ${{ github.event.inputs.image_tag }}
           SHA: ${{ github.sha }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "TARGET_ENV=${INPUT_ENV}" >> "$GITHUB_ENV"
             echo "TARGET_TAG=${INPUT_TAG}" >> "$GITHUB_ENV"
             echo "DO_BUILD=false" >> "$GITHUB_ENV"
           else
-            echo "TARGET_ENV=dev" >> "$GITHUB_ENV"
             echo "TARGET_TAG=${SHA}" >> "$GITHUB_ENV"
             echo "DO_BUILD=true" >> "$GITHUB_ENV"
           fi
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@v3
 
-      - name: Login to GitHub Container Registry
+      - name: Login to GHCR
         if: env.DO_BUILD == 'true' && github.event_name == 'push'
-        uses: docker/login-action@v4
+        uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build Docker image (Load to local)
+      - name: Build image
         if: env.DO_BUILD == 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: ./nginx/Dockerfile
           platforms: linux/amd64
           load: true
-          provenance: false
-          sbom: false
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.TARGET_TAG }}
-          cache-from: ${{ github.event_name == 'push' && format('type=registry,ref={0}/{1}:buildcache', env.REGISTRY, env.IMAGE_NAME) || '' }}
-          cache-to: ${{ github.event_name == 'push' && format('type=registry,ref={0}/{1}:buildcache,mode=max', env.REGISTRY, env.IMAGE_NAME) || '' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-      - name: Install Trivy
+      - name: Trivy scan
         if: env.DO_BUILD == 'true'
-        uses: aquasecurity/setup-trivy@v0.3.1
-
-      - name: Run Trivy vulnerability scanner
-        if: env.DO_BUILD == 'true'
-        run: |
-          IMAGE="${REGISTRY}/${IMAGE_NAME}:${TARGET_TAG}"
-          trivy image \
-            --format sarif \
-            --output trivy-results.sarif \
-            --severity CRITICAL,HIGH \
-            --ignore-unfixed \
-            --exit-code 0 \
-            "$IMAGE"
-          trivy image \
-            --severity CRITICAL,HIGH \
-            --ignore-unfixed \
-            --exit-code 1 \
-            "$IMAGE"
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.TARGET_TAG }}
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
 
       - name: Upload Trivy SARIF
         if: always() && env.DO_BUILD == 'true'
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: trivy-results.sarif
 
-      - name: Start frontend container
+      - name: Smoke test container
         if: env.DO_BUILD == 'true'
         run: |
           docker run -d --name frontend -p 8080:8080 \
-            "${REGISTRY}/${IMAGE_NAME}:${TARGET_TAG}"
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.TARGET_TAG }}"
           for _ in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:8080/ >/dev/null; then
-              exit 0
-            fi
+            if curl -sf http://127.0.0.1:8080/ >/dev/null; then exit 0; fi
             sleep 1
           done
-          docker logs frontend
-          exit 1
+          docker logs frontend; exit 1
 
-      - name: Run OWASP ZAP Baseline Scan
-        if: env.DO_BUILD == 'true'
-        uses: zaproxy/action-baseline@v0.15.0
-        with:
-          target: http://127.0.0.1:8080
-          allow_issue_writing: false
-          fail_action: false
-
-      - name: Push Docker image
+      - name: Push image
         if: env.DO_BUILD == 'true' && github.event_name == 'push'
         run: |
-          docker push "${REGISTRY}/${IMAGE_NAME}:${TARGET_TAG}"
+          docker push "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.TARGET_TAG }}"
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            docker tag "${REGISTRY}/${IMAGE_NAME}:${TARGET_TAG}" "${REGISTRY}/${IMAGE_NAME}:latest"
-            docker push "${REGISTRY}/${IMAGE_NAME}:latest"
+            docker tag "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.TARGET_TAG }}" \
+                       "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
+            docker push "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
           fi
 
-      # ==========================================
-      # Update GitOps repository
-      # ==========================================
-      - name: Checkout GitOps repository
-        if: github.event_name != 'pull_request'
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ env.GITOPS_REPO }}
-          token: ${{ secrets.GHCR_PAT }}
-          path: gitops-repo
-          ref: main
-
-      - name: Install yq
+      - name: Install kustomize
         if: github.event_name != 'pull_request'
         run: |
-          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.3/yq_linux_amd64
-          sudo chmod +x /usr/local/bin/yq
+          curl -sSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.5.0/kustomize_v5.5.0_linux_amd64.tar.gz" \
+            | tar -xz -C /tmp
+          sudo mv /tmp/kustomize /usr/local/bin/kustomize
+          kustomize version
 
-      - name: Update image tag in GitOps values
+      - name: Update image tag in deploy/kustomization.yaml
         if: github.event_name != 'pull_request'
         run: |
-          cd gitops-repo
-          VALUES_FILE="environments/${TARGET_ENV}/frontend-values.yaml"
+          cd "${{ env.DEPLOY_PATH }}"
+          kustomize edit set image \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.TARGET_TAG }}"
+          cat kustomization.yaml
 
-          if [ ! -f "$VALUES_FILE" ]; then
-            echo "Error: $VALUES_FILE not found!"
-            exit 1
-          fi
-
-          yq eval ".image.tag = \"${TARGET_TAG}\"" -i "$VALUES_FILE"
-          echo "Updated image tag to ${TARGET_TAG} in $VALUES_FILE"
-
-      - name: Commit and push changes
+      - name: Commit and push self-update
         if: github.event_name != 'pull_request'
         run: |
-          cd gitops-repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          VALUES_FILE="environments/${TARGET_ENV}/frontend-values.yaml"
-          git add "$VALUES_FILE"
-
+          git add "${{ env.DEPLOY_PATH }}/kustomization.yaml"
           if git diff --cached --quiet; then
             echo "No changes to commit"
           else
-            git commit -m "ci(${TARGET_ENV}): deploy frontend ${TARGET_TAG} [skip ci]"
-            git push origin main
+            git commit -m "chore(deploy): bump image to ${TARGET_TAG:0:7} [skip ci]"
+            git push
           fi

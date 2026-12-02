@@ -1,0 +1,20 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: taskapp-frontend
+  labels:
+    app.kubernetes.io/name: taskapp-frontend
+spec:
+  parentRefs:
+    - name: platform-gateway
+      namespace: envoy-gateway-system
+  hostnames:
+    - "taskapp.local"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: taskapp-frontend
+          port: 80
