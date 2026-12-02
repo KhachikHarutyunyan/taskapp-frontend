@@ -16,5 +16,8 @@ spec:
             type: PathPrefix
             value: /
       backendRefs:
-        - name: taskapp-frontend
+        - group: ""
+          kind: Service
+          name: taskapp-frontend
           port: 80
+          weight: 1
