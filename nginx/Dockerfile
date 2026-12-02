@@ -8,14 +8,14 @@ COPY frontend/ .
 RUN npm run build
 
 # Stage 2: Nginx with frontend
-FROM nginxinc/nginx-unprivileged:1.30.7-alpine3.24
+FROM nginx/nginx-unprivileged:1.30.7-alpine3.24
 
 USER root
 RUN apk add --no-cache \
-      gettext=1.0-r0 \
-      brotli-libs=1.2.1-r0 \
-      curl=8.23.0-r0 \
-      libcurl=8.23.0-r0 \
+      gettext \
+      brotli-libs \
+      curl \
+      libcurl \
     && rm -f /etc/nginx/conf.d/default.conf
 
 COPY --from=frontend-builder /app/dist /usr/share/nginx/html
