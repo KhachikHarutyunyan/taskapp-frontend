@@ -6,7 +6,9 @@ metadata:
     app.kubernetes.io/name: taskapp-frontend
 spec:
   parentRefs:
-    - name: platform-gateway
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: platform-gateway
       namespace: envoy-gateway-system
   hostnames:
     - "taskapp.local"
