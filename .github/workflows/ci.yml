@@ -133,6 +133,8 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: '1'
+          limit-severities-for-sarif: true
+          skip-version-check: true 
 
       - name: Upload Trivy SARIF
         if: always() && env.DO_BUILD == 'true' && hashFiles('trivy-results.sarif') != ''
