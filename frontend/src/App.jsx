@@ -33,7 +33,7 @@ function App() {
       {/* ======= HEADER ======= */}
       <header className="flex justify-between items-center p-4 border-bshadow-sm">
         <h1 className="text-xl font-semibold text-teal-800">
-          Tasks Managment
+          Tasks Managment Test
         </h1>
 
         {user && (
