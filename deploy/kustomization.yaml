@@ -9,4 +9,4 @@ resources:
 images:
 - name: ghcr.io/khachikharutyunyan/taskapp-frontend
   newName: ghcr.io/khachikharutyunyan/taskapp-frontend
-  newTag: 53ac6266ff9f4b34151eac790b64468b05520872
+  newTag: 0cdde0a97feafa88f8548a53d5821a7cf116fd0a
